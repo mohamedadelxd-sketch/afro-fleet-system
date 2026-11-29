@@ -27,7 +27,14 @@ export default function Home() {
     if (!supabase) return setMessage("بيانات ربط Supabase غير مكتملة في إعدادات Vercel.");
     setBusy(true);
     setMessage("");
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+   const loginEmail = email.trim().includes("@")
+  ? email.trim()
+  : `${email.trim()}@afrofleet.test`;
+
+const { error } = await supabase.auth.signInWithPassword({
+  email: loginEmail,
+  password
+});
     setBusy(false);
     setMessage(error ? `تعذر تسجيل الدخول: ${error.message}` : "تم تسجيل الدخول.");
   }
@@ -76,7 +83,15 @@ export default function Home() {
           <h2>تسجيل الدخول</h2>
           <p className="muted">استخدم حساب السائق أو حساب الإدارة الذي تم إنشاؤه في Supabase.</p>
           <form onSubmit={signIn} className="form">
-            <label>البريد الإلكتروني<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
+           <label>رقم الموظف أو البريد الإلكتروني
+  <input
+    type="text"
+    value={email}
+    onChange={e => setEmail(e.target.value)}
+    required
+    placeholder="1001"
+  />
+</label>
             <label>كلمة المرور<input type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="كلمة المرور" /></label>
             <button disabled={busy}>{busy ? "جارٍ التنفيذ..." : "دخول"}</button>
           </form>
