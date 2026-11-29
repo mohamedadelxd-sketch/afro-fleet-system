@@ -49,7 +49,9 @@ export default function Home() {
     });
 
     setBusy(false);
-    setMessage(error ? `تعذر تسجيل الدخول: ${error.message}` : "تم تسجيل الدخول.");
+    setMessage(
+      error ? `تعذر تسجيل الدخول: ${error.message}` : "تم تسجيل الدخول."
+    );
   }
 
   async function uploadPhoto(
@@ -79,34 +81,105 @@ export default function Home() {
     setBusy(true);
     setMessage("");
 
-    const safeName = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `${session.user.id}/${type}/${Date.now()}-${safeName}`;
+    try {
+      // تحديد السائق المرتبط بحساب الدخول
+      const { data: driver, error: driverError } = await supabase
+        .from("drivers")
+        .select("id")
+        .eq("user_id", session.user.id)
+        .single();
 
-    const { error } = await supabase.storage
-      .from("Odometer-photos")
-      .upload(path, selectedFile, {
-        cacheControl: "3600",
-        upsert: false,
-        contentType: selectedFile.type
-      });
+      if (driverError || !driver) {
+        throw new Error(
+          "لم يتم العثور على بيانات السائق المرتبطة بحساب الدخول."
+        );
+      }
 
-    setBusy(false);
+      // تحديد السيارة المرتبطة بالسائق
+      const { data: vehicle, error: vehicleError } = await supabase
+        .from("vehicles")
+        .select("id")
+        .eq("driver_id", driver.id)
+        .eq("is_active", true)
+        .single();
 
-    if (error) {
-      setMessage(`فشل رفع الصورة: ${error.message}`);
-      return;
-    }
+      if (vehicleError || !vehicle) {
+        throw new Error(
+          "لم يتم العثور على سيارة نشطة مرتبطة بهذا السائق."
+        );
+      }
 
-    if (type === "start") {
-      setStartFile(null);
-      const input = document.getElementById("start-photo") as HTMLInputElement | null;
-      if (input) input.value = "";
-      setMessage("تم رفع صورة عداد بداية اليوم بنجاح.");
-    } else {
-      setEndFile(null);
-      const input = document.getElementById("end-photo") as HTMLInputElement | null;
-      if (input) input.value = "";
-      setMessage("تم رفع صورة عداد نهاية اليوم بنجاح.");
+      // رفع الصورة إلى Storage
+      const safeName = selectedFile.name.replace(
+        /[^a-zA-Z0-9._-]/g,
+        "_"
+      );
+
+      const path = `${session.user.id}/${type}/${Date.now()}-${safeName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("Odometer-photos")
+        .upload(path, selectedFile, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: selectedFile.type
+        });
+
+      if (uploadError) {
+        throw new Error(`فشل رفع الصورة: ${uploadError.message}`);
+      }
+
+      // تسجيل الصورة في جدول قراءات العداد
+      const now = new Date().toISOString();
+
+      const { error: insertError } = await supabase
+        .from("odometer_entries")
+        .insert({
+          driver_id: driver.id,
+          vehicle_id: vehicle.id,
+          image_path: path,
+          captured_at: now,
+          submitted_at: now,
+          status: "pending",
+          entry_type: type
+        });
+
+      if (insertError) {
+        // محاولة حذف الصورة إذا فشل تسجيلها في قاعدة البيانات
+        await supabase.storage
+          .from("Odometer-photos")
+          .remove([path]);
+
+        throw new Error(
+          `تم رفع الصورة لكن تعذر تسجيلها في قاعدة البيانات: ${insertError.message}`
+        );
+      }
+
+      if (type === "start") {
+        setStartFile(null);
+        const input = document.getElementById(
+          "start-photo"
+        ) as HTMLInputElement | null;
+
+        if (input) input.value = "";
+
+        setMessage("تم رفع وتسجيل صورة عداد بداية اليوم بنجاح.");
+      } else {
+        setEndFile(null);
+        const input = document.getElementById(
+          "end-photo"
+        ) as HTMLInputElement | null;
+
+        if (input) input.value = "";
+
+        setMessage("تم رفع وتسجيل صورة عداد نهاية اليوم بنجاح.");
+      }
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "حدث خطأ غير متوقع."
+      );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -208,7 +281,9 @@ export default function Home() {
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={e => setStartFile(e.target.files?.[0] ?? null)}
+                  onChange={e =>
+                    setStartFile(e.target.files?.[0] ?? null)
+                  }
                   required
                 />
               </label>
@@ -236,7 +311,9 @@ export default function Home() {
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={e => setEndFile(e.target.files?.[0] ?? null)}
+                  onChange={e =>
+                    setEndFile(e.target.files?.[0] ?? null)
+                  }
                   required
                 />
               </label>
@@ -248,13 +325,17 @@ export default function Home() {
           </div>
 
           <p className="small muted" style={{ marginTop: "20px" }}>
-            يتم تسجيل صور العداد فقط. قراءة الأرقام وحساب المسافة تلقائياً
-            وربط الصور بسجل الحركة اليومي ستكون في الخطوات التالية.
+            يتم تسجيل صور العداد وربطها بالسائق والسيارة. قراءة الأرقام
+            وحساب المسافة تلقائياً ستكون في الخطوات التالية.
           </p>
         </section>
       )}
 
-      {message && <div className="message" role="status">{message}</div>}
+      {message && (
+        <div className="message" role="status">
+          {message}
+        </div>
+      )}
 
       <footer>Afro Egypt Fleet · نظام داخلي قيد التطوير</footer>
     </main>
